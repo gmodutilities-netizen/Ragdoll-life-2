@@ -5,12 +5,11 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "GitHub Release tag"
+        description: "Release tag"
         required: true
         default: "v1"
-
       asset_name:
-        description: "HTML filename in the release"
+        description: "HTML filename"
         required: true
         default: "game.html"
 
@@ -19,15 +18,12 @@ permissions:
 
 jobs:
   build:
-    name: Generate Android APK
     runs-on: ubuntu-latest
 
     steps:
-      # 1. Get repository
-      - name: Checkout Repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      # 2. Download HTML from Releases
       - name: Download HTML
         env:
           GH_TOKEN: ${{ github.token }}
@@ -35,7 +31,6 @@ jobs:
           ASSET_NAME: ${{ inputs.asset_name }}
         run: |
           mkdir -p downloaded
-
           gh release download "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
             --pattern "$ASSET_NAME" \
@@ -43,16 +38,11 @@ jobs:
 
           test -s "downloaded/$ASSET_NAME"
 
-          echo "HTML downloaded:"
-          ls -lh "downloaded/$ASSET_NAME"
-
-      # 3. Generate all Android project folders
       - name: Generate Android Project
         run: |
           mkdir -p app/src/main/assets
           mkdir -p app/src/main/java/com/example/htmlapp
 
-          # Root settings
           cat > settings.gradle <<'EOF'
           pluginManagement {
               repositories {
@@ -61,7 +51,6 @@ jobs:
                   gradlePluginPortal()
               }
           }
-
           dependencyResolutionManagement {
               repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
               repositories {
@@ -69,19 +58,22 @@ jobs:
                   mavenCentral()
               }
           }
-
           rootProject.name = 'HTMLApp'
           include ':app'
           EOF
 
-          # Root Gradle
           cat > build.gradle <<'EOF'
           plugins {
               id 'com.android.application' version '8.7.3' apply false
           }
           EOF
 
-          # App Gradle
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g
+          org.gradle.workers.max=2
+          org.gradle.parallel=false
+          EOF
+
           cat > app/build.gradle <<'EOF'
           plugins {
               id 'com.android.application'
@@ -98,121 +90,91 @@ jobs:
                   versionCode 1
                   versionName '1.0'
               }
+
+              androidResources {
+                  noCompress += ['html']
+              }
           }
           EOF
 
-          # Android Manifest
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-
-              <uses-permission android:name="android.permission.INTERNET"/>
-
               <application
                   android:label="HTML App"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar"
                   android:hardwareAccelerated="true"
                   android:allowBackup="false">
-
                   <activity
                       android:name=".MainActivity"
-                      android:exported="true"
-                      android:configChanges="orientation|screenSize|keyboardHidden">
-
+                      android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
-
                   </activity>
-
               </application>
           </manifest>
           EOF
 
-          # Main Android Activity
           cat > app/src/main/java/com/example/htmlapp/MainActivity.java <<'EOF'
           package com.example.htmlapp;
 
           import android.app.Activity;
           import android.os.Bundle;
-          import android.view.View;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
           import android.webkit.WebChromeClient;
 
           public class MainActivity extends Activity {
-
-              private WebView webView;
+              WebView webView;
 
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
 
                   webView = new WebView(this);
-
                   webView.getSettings().setJavaScriptEnabled(true);
                   webView.getSettings().setDomStorageEnabled(true);
                   webView.getSettings().setAllowFileAccess(true);
-                  webView.getSettings().setAllowContentAccess(true);
-
                   webView.setWebViewClient(new WebViewClient());
                   webView.setWebChromeClient(new WebChromeClient());
-                  webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
 
                   setContentView(webView);
-
-                  webView.loadUrl(
-                      "file:///android_asset/index.html"
-                  );
+                  webView.loadUrl("file:///android_asset/index.html");
               }
 
               @Override
               public void onBackPressed() {
-                  if (webView != null && webView.canGoBack()) {
+                  if (webView.canGoBack()) {
                       webView.goBack();
                   } else {
                       super.onBackPressed();
                   }
               }
-
-              @Override
-              protected void onDestroy() {
-                  if (webView != null) {
-                      webView.destroy();
-                  }
-                  super.onDestroy();
-              }
           }
           EOF
 
-      # 4. Put HTML inside APK assets
       - name: Install HTML
+        env:
+          ASSET_NAME: ${{ inputs.asset_name }}
         run: |
-          cp "downloaded/${{ inputs.asset_name }}" \
+          cp "downloaded/$ASSET_NAME" \
             app/src/main/assets/index.html
 
-          echo "HTML installed inside Android project:"
-          ls -lh app/src/main/assets/index.html
-
-      # 5. Set up Java
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # 6. Set up Gradle
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      # 7. Build APK
-      - name: Compile APK
-        run: |
-          gradle assembleDebug --no-daemon
+      - name: Build APK
+        run: gradle assembleDebug --no-daemon
 
-      # 8. Upload finished APK
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
