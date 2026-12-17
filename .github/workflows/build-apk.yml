@@ -35,7 +35,6 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --pattern "$ASSET_NAME" \
             --dir downloaded
-
           test -s "downloaded/$ASSET_NAME"
 
       - name: Generate Android Project
@@ -99,18 +98,25 @@ jobs:
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+
               <application
                   android:label="HTML App"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar"
                   android:hardwareAccelerated="true"
+                  android:usesCleartextTraffic="true"
                   android:allowBackup="false">
+
                   <activity
                       android:name=".MainActivity"
-                      android:exported="true">
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|keyboardHidden">
+
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN"/>
                           <category android:name="android.intent.category.LAUNCHER"/>
                       </intent-filter>
+
                   </activity>
               </application>
           </manifest>
@@ -121,11 +127,18 @@ jobs:
 
           import android.app.Activity;
           import android.os.Bundle;
+          import android.view.View;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
           import android.webkit.WebChromeClient;
+          import android.webkit.WebSettings;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceError;
+          import android.widget.Toast;
+          import android.util.Log;
 
           public class MainActivity extends Activity {
+
               WebView webView;
 
               @Override
@@ -133,14 +146,56 @@ jobs:
                   super.onCreate(savedInstanceState);
 
                   webView = new WebView(this);
-                  webView.getSettings().setJavaScriptEnabled(true);
-                  webView.getSettings().setDomStorageEnabled(true);
-                  webView.getSettings().setAllowFileAccess(true);
-                  webView.setWebViewClient(new WebViewClient());
-                  webView.setWebChromeClient(new WebChromeClient());
+
+                  WebSettings s = webView.getSettings();
+
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  s.setDatabaseEnabled(true);
+                  s.setAllowFileAccess(true);
+                  s.setAllowContentAccess(true);
+                  s.setJavaScriptCanOpenWindowsAutomatically(true);
+                  s.setMediaPlaybackRequiresUserGesture(false);
+                  s.setMixedContentMode(
+                      WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                  );
+                  s.setLoadsImagesAutomatically(true);
+                  s.setCacheMode(WebSettings.LOAD_DEFAULT);
+
+                  webView.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public void onReceivedError(
+                          WebView view,
+                          WebResourceRequest request,
+                          WebResourceError error
+                      ) {
+                          if (request.isForMainFrame()) {
+                              Toast.makeText(
+                                  MainActivity.this,
+                                  "Loading error: " + error.getDescription(),
+                                  Toast.LENGTH_LONG
+                              ).show();
+                          }
+                      }
+                  });
+
+                  webView.setWebChromeClient(new WebChromeClient() {
+                      @Override
+                      public boolean onConsoleMessage(
+                          android.webkit.ConsoleMessage m
+                      ) {
+                          Log.e("HTML_ERROR", m.message());
+                          return true;
+                      }
+                  });
+
+                  webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
 
                   setContentView(webView);
-                  webView.loadUrl("file:///android_asset/index.html");
+
+                  webView.loadUrl(
+                      "file:///android_asset/index.html"
+                  );
               }
 
               @Override
@@ -150,6 +205,12 @@ jobs:
                   } else {
                       super.onBackPressed();
                   }
+              }
+
+              @Override
+              protected void onDestroy() {
+                  if (webView != null) webView.destroy();
+                  super.onDestroy();
               }
           }
           EOF
